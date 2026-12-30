@@ -230,7 +230,7 @@ pub fn hash_frame_buffers(spec: CanvasSpec, fb: ui.engine.FrameBuffers, text_byt
         h = wy_step(
             h,
             pack_u32_pair(f32_canon_bits(sh[0]), f32_canon_bits(sh[1])),
-            pack_u32_pair(f32_canon_bits(r.loose), 0u32),
+            pack_u32_pair(f32_canon_bits(r.loose), f32_canon_bits(r.fade_y)),
         )
     }
 
@@ -318,6 +318,23 @@ pub fn hash_frame_buffers(spec: CanvasSpec, fb: ui.engine.FrameBuffers, text_byt
     }
 
     wy_step(h, h.lo ^ WY_S0, h.hi ^ nbytes)
+}
+
+priv fn shutter_tap_hash(spec: CanvasSpec, blur: BlurConfig, eval: EvalHarness) -> Option<FrameHash> {
+    let st = eval.stage
+    if spec.deep || st.dropped != 0 || st.scene3d.params.len() != 0 || !(st.scene3d.patch.state is .Idle)
+        || st.exr_plate.handle != 0 || st.cards.params.len() > 4 || st.lens.is_active()
+        || st.shaders.len() != 0 || st.layers.len() != 0 || st.particle_queue.active()
+        || st.puppets.jobs.len() != 0 || st.puppets.failure.is_some() || st.videos.len() != 0
+        || eval.fb.images.len() != 0 || eval.fb.icons.len() != 0 { return .None }
+    for q in eval.fb.quads { if q.kind >= ui.engine.QUAD_MATERIAL_BASE { return .None } }
+    let flags = match blur.kernel { .Box => 0u64, .Trapezoid => 1u64, .Hann => 2u64 } | (if blur.dither { 4u64 } else { 0u64 })
+    let h = wy_step(hash_frame_buffers(spec, eval.fb, eval.slab.v.decl.bytes.view_of()), spec.shutter_samples.to_u64(), flags | (spec.shutter_deg.to_u64() << 3))
+    if st.cinema.enabled() {
+        let stock = cinema_packet(st.cinema, spec.height_px.to_u64().to_f32())
+        h = wy_step(wy_f32s(h, stock.params[0..stock.count]), st.cinema.grain_seed.to_u64(), WY_S3)
+    }
+    .Some(h)
 }
 
 test "bloodshot.runner: WyHash static-frame dedup determinism, -0.0 canonicalization, and sensitivity" {

@@ -90,6 +90,7 @@ priv struct FrameRenderSpec {
     priv blur: BlurConfig
     priv eval_ready: bool = false
     priv av_handle: u64 = 0
+    priv repeat_shutter: bool = false
 }
 
 /// Renders frame `req.frame` on the GPU canvas (`capture_scene_gpu_canvas`) into `req.av_handle`'s
@@ -248,22 +249,38 @@ priv fn render_frame_gpu_at<Rig: Painter>(
         return false
     }
 
+    let previous = prev_hash
     prev_hash = .None
+    let held: Option<FrameHash> = .None
+    let repeat = false
+    let check = req.repeat_shutter
     let eff_n = req.n_sub.to_u64()
     let dither = if req.blur.dither { CANVAS_BLUR_DITHER } else { 0u32 }
     let shot = ShotWindow.at(scene.cuts, center_ns)
     eval.stage.freeze_auto_glide_at(center_ns)
     let sub_err: Option<Error> = try {
-        for s in 0..eff_n {
+        let s = 0u64
+        while s < eff_n {
             let s8 = s.to_u8()
             let t_ns = scene_shutter_tap(shot, scene.cuts, scene.duration_ns, req.frame, center_ns, s8, spec)
             eval_scene_frame_host_into(scene, req.frame, t_ns, sh.window, mut eval.stage, mut eval.slab, mut eval.scratch, mut eval.fb)
+            if check {
+                let tap = shutter_tap_hash(spec, req.blur, eval)
+                if s == 0 {
+                    held = tap; check = tap.is_some(); repeat = check && tap == previous
+                } else if tap != held {
+                    held = .None; check = false
+                    if repeat { repeat = false; s = 0; continue }
+                }
+                if repeat { s += 1; continue }
+            }
             let is_last = s + 1 == eff_n
             if eval.stage.particle_queue.active() { eval.stage.particle_queue.prepare()? }
             let flags = (if s == 0 { CANVAS_BLUR_FIRST } else { 0u32 }) | (if is_last { CANVAS_BLUR_LAST } else { 0u32 }) | dither
             canvas_begin(if is_last { req.av_handle } else { 0u64 }, true, shutter_weight(req.blur.kernel, s8, req.n_sub), flags, spec.deep, spec.trace_detail)?
             let cap = CanvasCaptureSpec { spec, t_ns }
             capture_scene_gpu_canvas(scene, cap, mut sh, mut eval.stage, mut eval.slab, mut eval.scratch, mut eval.fb, mut lx)?
+            s += 1
         }
         .None
     } catch {
@@ -273,7 +290,8 @@ priv fn render_frame_gpu_at<Rig: Painter>(
     if sub_err is .Some(e) {
         fail e
     }
-    false
+    prev_hash = held
+    repeat
 }
 
 /// Render statistics returned by `bloodshot.render_video_with`.
@@ -403,7 +421,7 @@ priv fn RenderSession.render_range_with_children<Rig: Painter>(
         prepare_comps(mut children, f)?
         let frame_blur = blur_for_frame(blur, shutter_ranges, f)
         let (n_sub, eval_ready) = resolve_frame_samples_eval_host(scene, spec, frame_blur, f, frame_to_ns(f, spec.fps), sess.total_frames, sess.window.window, mut sess.eval, mut sess.probe)
-        let req = FrameRenderSpec { output: spec, frame: f, n_sub, blur: frame_blur, eval_ready, av_handle: av_h }
+        let req = FrameRenderSpec { output: spec, frame: f, n_sub, blur: frame_blur, eval_ready, av_handle: av_h, repeat_shutter: av_h != 0 && !encoder_is_ffmpeg(sess.enc) }
         sess.window.late_flush = false
         let hit = render_frame_gpu(scene, req, mut sess.window, mut sess.eval, mut sess.lx, mut sess.prev_hash)?
         if sess.window.late_flush {

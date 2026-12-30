@@ -116,7 +116,7 @@ GPU canvas                                post-pass hook, no CPU readback       
   │   5  CinemaGrade   once on resolved frame: bloom, halation, dispersion,         cinema_mac.m
   │                    vignette, grain, ambient key
   │   Plain frames are one copy. Eligible held frames repeat on a matching 128-bit
-  │   hash; sampled geometry and multi-tap shutters always draw.
+  │   hash (multi-tap flat UI on AVAssetWriter when every tap matches); sampled geometry always draws.
   ▼
 Encoder                                   AVAssetWriter (H.264, HEVC, ProRes 4444,  src/host/encode/encoder.blood
                                           audio → AAC) or ffmpeg pipe               avwriter_mac.m
