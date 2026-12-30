@@ -4,7 +4,7 @@
 namespace bloodshot
 
 priv struct CinemaPacket {
-    params: [f32; 48] = [0.0; 48]
+    params: [f32; 49] = [0.0; 49]
     count: u64 = 42
 }
 
@@ -38,6 +38,7 @@ priv fn cinema_packet(g: bloodshot.gpu.CinemaGrade, height_px: f32) -> CinemaPac
         }
     }
     if p.params[42] > 0.0 || p.params[43] > 0.0 || p.params[44] > 0.0 { p.count = 48 }
+    if g.lut is .Some(id) { p.params[48] = id.raw.to_f32(); p.count = 49 }
     p
 }
 

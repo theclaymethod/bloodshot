@@ -24,7 +24,7 @@ priv struct GlbAccessor {
 }
 @derive(std.Json)
 priv struct GlbAttributes {
-    POSITION: u64, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>
+    POSITION: u64, NORMAL: Option<u64>, TEXCOORD_0: Option<u64>, TEXCOORD_1: Option<u64>
     COLOR_0: Option<u64>, _GENERATED: Option<u64>
 }
 @derive(std.Json)

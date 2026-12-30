@@ -113,11 +113,11 @@ test "bloodshot.optics: a linear plate sees diffraction once and resetting the g
         assert gp.count == 48
         let spec = HdrPostSpec { handle, w: 64u32, h: 64u32, mode: 10.0, params: grade.gpu_params(64.0) }
         let clean = hdr_post_run(mut shell,spec)?
-        let lit = hdr_post_packet(mut shell,spec,gp.params)?
+        let lit = hdr_post_packet(mut shell,spec,gp.params[0..48])?
         assert px_diff_max(lit,clean,64,45,32) > 20
         assert px_diff_max(lit,clean,64,32,45) == 0
         let vertical = bloodshot.gpu.CinemaGrade { diffraction_angle_deg: 90.0, ..grade }
-        let turned = hdr_post_packet(mut shell,spec,cinema_packet(vertical,64.0).params)?
+        let turned = hdr_post_packet(mut shell,spec,cinema_packet(vertical,64.0).params[0..48])?
         assert px_diff_max(turned,clean,64,32,45) > 20
         assert px_diff_max(turned,clean,64,45,32) == 0
         assert hdr_post_run(mut shell,spec)? == clean

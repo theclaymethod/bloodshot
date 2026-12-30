@@ -20,7 +20,7 @@ test "bloodshot.optics: default print path preserves the portable block and ever
         frame[0] = -0.17
         frame[1] = 0.016
         let expected = frame.clone()
-        assert OpticsProbe.linear(mut frame,137u32,97u32,packet.params) == 1
+        assert OpticsProbe.linear(mut frame,137u32,97u32,packet.params[0..48]) == 1
         assert frame == expected
         let off = bloodshot.gpu.CinemaGrade { spectral_ca: true, layered_halation: true, diffraction_blades: 9u32 }
         assert !off.enabled() && cinema_packet(off,1080.0).count == 42
@@ -32,7 +32,7 @@ test "bloodshot.optics: three emulsion depths return warm light with normalized 
         let g = bloodshot.gpu.CinemaGrade { layered_halation: true, halation_intensity: 1.0, halation_threshold: 1.0 }
         let p = print_point(320,1080,101.0)
         let center = 4*(540*320+160)
-        assert OpticsProbe.linear(mut p,320u32,1080u32,cinema_packet(g,1080.0).params) == 1
+        assert OpticsProbe.linear(mut p,320u32,1080u32,cinema_packet(g,1080.0).params[0..48]) == 1
         let red = -101.0f64
         for i in 0..(320u64*1080) {
             for c in 0..3 { assert std.f32.is_finite(p[4*i+c]) }
@@ -72,7 +72,7 @@ test "bloodshot.optics: eight spectral samples spread an edge smoothly, with an 
         }
         let center = 4*(180*641+320)
         p[center] = 9.0
-        assert OpticsProbe.linear(mut p,641u32,361u32,cinema_packet(grade,1080.0).params) == 1
+        assert OpticsProbe.linear(mut p,641u32,361u32,cinema_packet(grade,1080.0).params[0..48]) == 1
         assert p[center]==9.0 && p[center+1]==1.0 && p[center+2]==1.0
         for y in 0..361 {
             for c in 0..3 { assert p[4*y*641+c]==1.0 && p[4*(y*641+640)+c]==1.0 }
@@ -101,13 +101,13 @@ test "bloodshot.optics: diffraction follows blade parity and wavelength, with a 
         let low = print_point(385,385,4.0)
         low[4*129] = 3.99
         let same = low.clone()
-        assert OpticsProbe.linear(mut low,385u32,385u32,cinema_packet(g,385.0).params) == 1
+        assert OpticsProbe.linear(mut low,385u32,385u32,cinema_packet(g,385.0).params[0..48]) == 1
         assert low == same
         let center = 4*(192*385+192)
         for blades in [0u32,6u32,7u32,8u32,9u32] {
             let p = print_point(385,385,104.0)
             let star = bloodshot.gpu.CinemaGrade { diffraction_blades: blades, ..g }
-            assert OpticsProbe.linear(mut p,385u32,385u32,cinema_packet(star,385.0).params) == 1
+            assert OpticsProbe.linear(mut p,385u32,385u32,cinema_packet(star,385.0).params[0..48]) == 1
             let i = center+4*48
             assert p[i]>p[i+1] && p[i+1]>p[i+2] && p[i+2]>0.0
             assert (p[i]-p[center-4*48]).abs()<0.0001

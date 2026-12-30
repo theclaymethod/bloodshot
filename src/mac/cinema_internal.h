@@ -12,7 +12,9 @@ enum {
     BS_PRINT_BLADES,
     BS_PRINT_ANGLE,
     BS_PRINT_THRESHOLD,
-    BS_PRINT_SLOTS
+    BS_PRINT_SLOTS,
+    BS_CUBE_ID = BS_PRINT_SLOTS,
+    BS_CUBE_SLOTS
 };
 static_assert(BS_PRINT_SLOTS == 48, "Metal cinema packet");
 

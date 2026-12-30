@@ -1,9 +1,11 @@
 float phase_hg(float mu, float g) {
-    float d = max(.000001f,1+g*g-2*g*clamp(mu,-1.f,1.f));
+    float a = abs(g);
+    float d = max(.000001f, sq(1-a) + 2*a*(1-clamp(mu,-1.f,1.f)*sign(g)));
     return ((1-g*g)*(.25f/pi))*(rsqrt(d)/d);
 }
 float3 phase_direction(float3 d, float g, float2 u) {
-    float mu = abs(g)<.001f ? 2*u.x-1 : (1+g*g-sq((1-g*g)/(1-g+2*g*u.x)))/(2*g);
+    float x = 2*u.x-1;
+    float mu = clamp(x + .5f*g*(1-x*x)*(3+2*g*x-g*g)/sq(1+g*x), -1.f, 1.f);
     float2 xy = polar(u.y)*sqrt(saturate(1-mu*mu));
     float3 t=basis_x(d);
     return normalize(mu*d+xy.x*t+xy.y*cross(d,t));

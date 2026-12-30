@@ -65,11 +65,15 @@ priv const CINEMA_OPTICAL_CORE_WEIGHT: u64 = 39
 priv const CINEMA_OPTICAL_EXPOSURE_EV: u64 = 40
 priv const CINEMA_OPTICAL_SENSOR_CURVE: u64 = 41
 
+@derive(Copy, Eq)
+pub struct LutId { pub raw: u32 }
+
 /// One film look. Lengths are output px at 1080p and scale with the frame height.
 @derive(Eq)
 /// Post-render grading parameters. Camera EV applies to the combined negative;
 /// `Trace3D.exposure` applies at the individual renderer.
 pub struct CinemaGrade {
+    pub lut: Option<LutId> = .None
     /// Scene-linear camera model. Setting any of veiling_fraction, exposure_ev
     /// or sensor_curve selects this model in place of additive bloom, halation,
     /// ghosts and aperture spikes. Display ink and titles stay outside the lens.
@@ -323,7 +327,7 @@ pub fn CinemaGrade.editorial_print() -> CinemaGrade {
 /// True when the grade changes any pixel (bloom, halation, dispersion, vignette, grain, light or
 /// print tooth).
 pub fn CinemaGrade.enabled(g: CinemaGrade) -> bool {
-    g.diffraction > 0.0
+    g.lut is .Some(_) || g.diffraction > 0.0
         || g.optical_camera() || g.bloom_intensity > 0.0 || g.halation_intensity > 0.0 || g.ca_px > 0.0 || g.vignette > 0.0
         || g.grain > 0.0 || g.ambient_strength > 0.0 || g.print_tooth > 0.001
         || g.print_65mm > 0.0 || g.veiling_glare > 0.0 || g.coating > 0.0 || g.diffusion > 0.0
@@ -409,6 +413,7 @@ pub fn CinemaGrade.lerp(a: CinemaGrade, b: CinemaGrade, u: f32) -> CinemaGrade {
         coating: cnmix(a.coating, b.coating, k)
         diffusion: cnmix(a.diffusion, b.diffusion, k)
         log_contrast: cnmix(a.log_contrast,b.log_contrast,k)
+        lut: if k < 0.5 { a.lut } else { b.lut }
         agx_ocio: if k < 0.5 { a.agx_ocio } else { b.agx_ocio }
         grain_size_px: cnmix(a.grain_size_px, b.grain_size_px, k)
         grain_chroma: cnmix(a.grain_chroma, b.grain_chroma, k)

@@ -195,6 +195,10 @@ pub extern service Host {
         effects: [f32],
     ) -> u64 = "bloodshot_layer_composite_slice"
     fn layer_last_error(mut out: [u8]) -> u64 = "bloodshot_layer_last_error"
+    @target(os: "macos")
+    fn cube_upload(size: u32, domain: [f32], rgba: [f32]) -> u32 = "bloodshot_cube_upload"
+    @target(os: "macos")
+    fn cube_release(id: u32) -> u64 = "bloodshot_cube_release"
     fn cinema_post(
         mut bgra: [u8],
         width: u32,

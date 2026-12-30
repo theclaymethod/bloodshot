@@ -174,8 +174,8 @@ static bool cv_arm_base(const BsCanvasBaseSpec *s) {
         else if ((s->tails & BS_TAIL_LENS) != 0u && (!s->lens_ptr || s->lens_len < (uint64_t)BS_LP_COUNT))
             bs_cv_fail("MacroLens params shorter than 16 floats in canvas_arm_base");
         else if ((s->tails & BS_TAIL_CINEMA) != 0u && (!s->cinema_ptr ||
-                 (s->cinema_len != BS_CINEMA_SLOTS && s->cinema_len != BS_PRINT_SLOTS)))
-            bs_cv_fail("CinemaGrade expects 42 floats or 48 with Metal print optics");
+                 (s->cinema_len != BS_CINEMA_SLOTS && s->cinema_len != BS_PRINT_SLOTS && s->cinema_len != BS_CUBE_SLOTS)))
+            bs_cv_fail("CinemaGrade expects 42 floats, 48 with print optics or 49 with a cube");
         else if (cv_valid_rects(s->rects_ptr, s->rects_len, s->rect_count) && cv_ensure_textures(s->width, s->height)) {
             bs_cv_replay_owner(s->ui_host, s->width, s->height, s->tails);
             g_cv.width = s->width; g_cv.height = s->height;

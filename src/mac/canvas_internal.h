@@ -269,7 +269,7 @@ typedef struct {
     float scale;
     uint32_t tails;                // BS_TAIL_*
     float lens_params[BS_LP_COUNT];
-    float cinema_params[BS_PRINT_SLOTS];
+    float cinema_params[BS_CUBE_SLOTS];
     uint32_t cinema_seed;
     // The armed flush.
     uint32_t mode;                 // BS_CV_*

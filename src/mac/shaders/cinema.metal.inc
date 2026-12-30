@@ -222,6 +222,10 @@ kernel void cinema_resolve(
 texture2d<float, access::read> ink [[texture(4)]],
     texture2d<float, access::sample> spikes [[texture(5)]],
     texture2d<float, access::read> tooth [[texture(6)]],
+#if CN_CUBE
+    texture3d<float, access::sample> cube [[texture(7)]],
+    constant float4 *domain [[buffer(1)]],
+#endif
     texture2d<float, access::write> dst [[texture(3)]],
     constant BsCinemaGpu &p [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]]
@@ -350,6 +354,11 @@ texture2d<float, access::read> ink [[texture(4)]],
         col = title.rgb + negative * (1.0f - title.a);
         c0.a = 1.0f;
     }
+#if CN_CUBE
+    constexpr sampler lut(coord::normalized, address::clamp_to_edge, filter::linear);
+    float3 uvw = saturate((cn_fin3(col) - domain[0].xyz) * domain[1].xyz);
+    col = cube.sample(lut, uvw * domain[0].w + domain[1].w).rgb;
+#endif
     if (CN_FLOAT_OUT && !CN_TOOTH && p.optics.z <= 0.0f) {
         // Stay in linear light for the float canvas; film_output encodes and dithers once.
         dst.write(float4(saturate(cn_fin3(col)), saturate(c0.a)), gid);

@@ -620,3 +620,36 @@ test "bloodshot.gpu: 2D Gaussian halation_spread > 32 qpx is untruncated, symmet
         }
     }
 }
+
+test "bloodshot.gpu: 33 point cube identity and channel swap on Metal" {
+    if std.os.target_os() != 1u8 { return }
+    provide { bloodshot.Host, std.sys.SystemFs } {
+        let w = 256u64; let h = 256u64
+        let src = cn_frame(w, h, 64u8)
+        for i in 0..(w*h) {
+            std.buf.set(mut src, 4*i+2, (i % 256).to_u8())
+            std.buf.set(mut src, 4*i+1, ((i/w) % 256).to_u8())
+        }
+        let base = CinemaGrade { vignette: 0.2 }
+        let reference = cn_run(base, src, w, h)?
+        for swap in [false, true] {
+            let rows: Vec<str> = ["LUT_3D_SIZE 33"]
+            for b in 0..33 { for g in 0..33 { for r in 0..33 {
+                let x = r.to_f64()/32.0; let y = g.to_f64()/32.0; let z = b.to_f64()/32.0
+                rows.push(if swap { "$z $y $x" } else { "$x $y $z" })
+            } } }
+            let path = "target/cinema-$swap.cube"
+            std.sys.Fs.write(path, std.bytes.of_str(std.text.join(rows, "\n")))?
+            let id = bloodshot.load_cube(path)?
+            let out = cn_run(CinemaGrade { lut: .Some(id), ..base }, src, w, h)?
+            for i in 0..(w*h) {
+                for c in 0..3 {
+                    let a = std.buf.get<u8>(reference, 4*i + if swap { 2-c } else { c }).to_i32()
+                    let b = std.buf.get<u8>(out, 4*i+c).to_i32()
+                    assert (a - b).abs() <= 2
+                }
+            }
+            bloodshot.release_cube(id)?
+        }
+    }
+}

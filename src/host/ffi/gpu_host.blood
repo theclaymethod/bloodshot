@@ -165,8 +165,9 @@ priv fn lens_apply(p: LensPose, mut bgra: [u8], hud: [u8], has_hud: bool, w: u32
 /// leaves every byte alone.
 pub fn cinema_apply(g: bloodshot.gpu.CinemaGrade, mut bgra: [u8], w: u32, h: u32) needs { Host } fails { Error } {
     if !g.enabled() { return }
-    let params = g.gpu_params(h.to_f32())
-    if Host.cinema_post(mut bgra, w, h, params, g.grain_seed) == 0 {
+    let packet = cinema_packet(g, h.to_f32())
+    let count = if g.lut is .Some(_) { 49u64 } else { 42u64 }
+    if Host.cinema_post(mut bgra, w, h, packet.params[0..count], g.grain_seed) == 0 {
         fail err(ErrorKind.Host, host_err_text(HostErrorChannel.Cinema, "CinemaGrade failed"))
     }
 }
@@ -288,4 +289,22 @@ test "bloodshot: Metal drop shadow preserves source ink and filters across a cli
             for i in 0..n { assert pixels[i] == (if only { 0u8 } else { layer[i] }) }
         }
     }
+}
+
+pub fn load_cube(path: str) -> bloodshot.gpu.LutId needs { std.sys.Fs, Host } fails { Error } {
+    if std.os.target_os() != 1u8 { fail err(ErrorKind.Host, "cube grading requires Metal") }
+    let text = try { std.sys.Fs.read_text(path)? } catch { _ => fail err(ErrorKind.Io, "cannot read cube '$path'") }
+    let (size, lo, hi, rows) = try { bloodshot.color.CubeLut.parse_3d(text, 65)? } catch {
+        bloodshot.color.CubeError { line, kind } => fail err(ErrorKind.Io, "cube line $line: $kind")
+    }
+    let rgba: Vec<f32> = []
+    rgba.reserve(4 * rows.len())
+    for c in rows { rgba.push(c.r); rgba.push(c.g); rgba.push(c.b); rgba.push(1.0) }
+    let id = Host.cube_upload(size.to_u32(), [lo.r, lo.g, lo.b, hi.r, hi.g, hi.b], rgba.view_of())
+    if id == 0u32 { fail err(ErrorKind.Host, "cannot upload cube '$path' to Metal") }
+    bloodshot.gpu.LutId { raw: id }
+}
+
+pub fn release_cube(id: bloodshot.gpu.LutId) needs { Host } fails { Error } {
+    if Host.cube_release(id.raw) == 0 { fail err(ErrorKind.Host, "unknown cube texture") }
 }

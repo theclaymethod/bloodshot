@@ -66,7 +66,7 @@ static pthread_mutex_t g_cn_mu = PTHREAD_MUTEX_INITIALIZER;
 static char g_cn_err[BS_ERR_CAP];
 static id<MTLComputePipelineState> g_cn_extract = nil;
 static id<MTLComputePipelineState> g_cn_blur = nil;
-static id<MTLComputePipelineState> g_cn_resolve[8];
+static id<MTLComputePipelineState> g_cn_resolve[16];
 static id<MTLComputePipelineState> g_cn_tooth_pso = nil;
 static BsSharedTex g_cn_src;
 static BsSharedTex g_cn_dst;
@@ -77,6 +77,58 @@ static id<MTLTexture> g_cn_ea = nil;
 static id<MTLTexture> g_cn_eb = nil;
 static id<MTLTexture> g_cn_tooth = nil;
 static uint64_t g_cn_gpu_ns = 0uLL;
+
+typedef struct { uint32_t id; id<MTLTexture> texture; float domain[8]; } CnCube;
+static CnCube g_cubes[32];
+static uint32_t g_cube_serial;
+
+BLOODSHOT_EXPORT uint32_t bloodshot_cube_upload(uint32_t n, const float *bounds, uint64_t count,
+                                                const float *rgba, uint64_t len) {
+    if (n < 2 || n > 65 || !bounds || count != 6 || !rgba || len != 4*n*n*n) return 0;
+    float domain[8] = { [3] = (float)(n-1)/n, [7] = .5f/n };
+    for (unsigned i = 0; i < 3; ++i) {
+        float w = bounds[i+3] - bounds[i];
+        if (!(w > 0) || !isfinite(w) || !isfinite(1.f/w)) return 0;
+        domain[i] = bounds[i]; domain[i+4] = 1.f/w;
+    }
+    @autoreleasepool {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor new];
+        d.textureType = MTLTextureType3D; d.width = d.height = d.depth = n;
+        d.pixelFormat = MTLPixelFormatRGBA16Float; d.storageMode = MTLStorageModeShared;
+        d.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> tex = [bs_metal_device() newTextureWithDescriptor:d];
+        _Float16 *px = tex ? malloc(len * sizeof(*px)) : NULL;
+        if (!px) return 0;
+        for (uint64_t i = 0; i < len; ++i) px[i] = (_Float16)rgba[i];
+        const NSUInteger row = 4 * n * sizeof(*px);
+        [tex replaceRegion:MTLRegionMake3D(0,0,0,n,n,n) mipmapLevel:0 slice:0 withBytes:px bytesPerRow:row bytesPerImage:row*n];
+        free(px);
+        uint32_t serial = 0;
+        pthread_mutex_lock(&g_cn_mu);
+        for (unsigned i = 0; i < 32; ++i) {
+            if (g_cubes[i].id || g_cube_serial >= 0xffffffu) continue;
+            g_cubes[i] = (CnCube){ .id = serial = ++g_cube_serial, .texture = tex };
+            memcpy(g_cubes[i].domain, domain, sizeof(domain));
+            break;
+        }
+        pthread_mutex_unlock(&g_cn_mu);
+        return serial;
+    }
+}
+
+static CnCube *cn_cube_locked(float serial) {
+    for (unsigned i = 0; i < 32; ++i)
+        if (g_cubes[i].id && serial == (float)g_cubes[i].id) return &g_cubes[i];
+    return NULL;
+}
+
+BLOODSHOT_EXPORT uint64_t bloodshot_cube_release(uint32_t serial) {
+    pthread_mutex_lock(&g_cn_mu);
+    CnCube *c = cn_cube_locked((float)serial);
+    if (c) { c->texture = nil; c->id = 0; }
+    pthread_mutex_unlock(&g_cn_mu);
+    return c != NULL;
+}
 
 // Copies the last CinemaGrade error into `out` and returns the number of bytes written.
 BLOODSHOT_EXPORT uint64_t bloodshot_cinema_last_error(uint8_t *out_ptr, uint64_t out_len) {
@@ -99,11 +151,11 @@ static bool cn_ensure_pipelines(bool gaussian, unsigned key) {
     // spectrally tinted lens ghosts. They do not apply to display ink.
     // Specialize these branches and the expensive print-tooth lattice so a
     // flat frame doesn't inherit their register or instruction footprint.
-    static NSString *source[8];
+    static NSString *source[16];
     if (!source[key]) {
         NSString *m = [bs_msl_cinema() stringByReplacingOccurrencesOfString:@"// FILM" withString:bs_film_msl()];
-        source[key] = [NSString stringWithFormat:@"#define CN_FLOAT_OUT %u\n#define CN_LINEAR %u\n#define CN_TOOTH %u\n%@%@",
-            (key >> 2) & 1u, (key >> 1) & 1u, key & 1u, bs_metal_msl_common(), m];
+        source[key] = [NSString stringWithFormat:@"#define CN_CUBE %u\n#define CN_FLOAT_OUT %u\n#define CN_LINEAR %u\n#define CN_TOOTH %u\n%@%@",
+            key >> 3, (key >> 2) & 1u, (key >> 1) & 1u, key & 1u, bs_metal_msl_common(), m];
     }
     NSString *program = source[key];
     if (!g_cn_resolve[key]) g_cn_resolve[key] = bs_metal_compile_pipeline(program, @"cinema_resolve", g_cn_err, sizeof(g_cn_err));
@@ -218,7 +270,7 @@ static bool cn_prepare_gpu(
     uint32_t grain_seed,
     BsCinemaGpu *out_g,
     bool *out_glow,
-    bool linear
+    bool linear, bool cube
 ) {
     const bool optical = linear && params_ptr[BS_CINEMA_OPTICAL_ENABLED] > 0.5f;
     const float opt_veil = optical ? cn_clamp(params_ptr[BS_CINEMA_OPTICAL_VEILING], 0.0f, 1.0f) : 0.0f;
@@ -244,7 +296,7 @@ static bool cn_prepare_gpu(
         ? (raw_star >= 0.0f ? cn_clamp(raw_star, 0.0f, BS_CINEMA_STAR_MAX) : bloom) : 0.0f;
     const bool glow = bloom > 0.0f || halation > 0.0f || veil > 0.0f || coating > 0.0f || star > 0.0f;
     const bool lit = ar > 0.0f || ag > 0.0f || ab > 0.0f;
-    if (!linear && !glow && !lit && ca <= 0.0f && vignette <= 0.0f && grain <= 0.0f && tooth <= 0.0f) return false;
+    if (!cube && !linear && !glow && !lit && ca <= 0.0f && vignette <= 0.0f && grain <= 0.0f && tooth <= 0.0f) return false;
     const uint32_t qw = (width + 3u) / 4u;
     const uint32_t qh = (height + 3u) / 4u;
     // Above display white the threshold is the low edge of a scene-linear
@@ -313,6 +365,7 @@ static bool cn_encode_locked(
     float sigma_param,
     float opt_wing,
     float opt_core,
+    float cube_id,
     char *err_buf,
     size_t err_cap
 ) {
@@ -329,7 +382,9 @@ static bool cn_encode_locked(
     const bool use_tooth = g->optics[3] > 0.0f;
     const bool float_out = dst_unorm.pixelFormat == MTLPixelFormatRGBA16Float
                         || dst_unorm.pixelFormat == MTLPixelFormatRGBA32Float;
-    const unsigned variant = (float_out ? 4u : 0u) | (ink ? 2u : 0u) | (use_tooth ? 1u : 0u);
+    CnCube *cube = cube_id != 0 ? cn_cube_locked(cube_id) : NULL;
+    if (cube_id != 0 && !cube) { bs_err_set(err_buf, err_cap, "CinemaGrade: unknown cube texture"); return false; }
+    const unsigned variant = (cube ? 8u : 0u) | (float_out ? 4u : 0u) | (ink ? 2u : 0u) | (use_tooth ? 1u : 0u);
     if (!cn_ensure_pipelines(gaussian, variant) || (gaussian && !cn_ensure_quarter(qw, qh))
         || (eighth_tail && !cn_ensure_eighth(ew, eh))) {
         if (err_buf != g_cn_err) bs_err_set(err_buf, err_cap, g_cn_err);
@@ -428,6 +483,10 @@ static bool cn_encode_locked(
     [re setTexture:ink ?: src_srgb atIndex:4];
     [re setTexture:spikes atIndex:5];
     [re setTexture:use_tooth ? g_cn_tooth : src_srgb atIndex:6];
+    if (cube) {
+        [re setTexture:cube->texture atIndex:7];
+        [re setBytes:cube->domain length:sizeof(cube->domain) atIndex:1];
+    }
     [re setBytes:g length:sizeof(*g) atIndex:0];
     return bs_metal_dispatch(re, width, height);
 }
@@ -467,7 +526,7 @@ bool bs_cinema_encode_tex(
         if (params[BS_PRINT_HALATION]>0) prefix[BS_CINEMA_HALATION]=0;
         if (params[BS_PRINT_DIFFRACTION]>0) prefix[BS_CINEMA_STAR]=0;
     }
-    if (!cn_prepare_gpu(print ? prefix : params, width, height, grain_seed, &g, &glow, ink != nil)) {
+    if (!cn_prepare_gpu(print ? prefix : params, width, height, grain_seed, &g, &glow, ink != nil, params[BS_CUBE_ID] != 0)) {
         if (out_noop) *out_noop = true;
         return true;
     }
@@ -478,7 +537,7 @@ bool bs_cinema_encode_tex(
     if (ink && glow) g.pos[3] = fmaxf(1.0f, g.pos[3]);
     if (print) src_srgb = bs_print_encode(cb,src_srgb,params,err_buf,err_cap);
     const bool ok = src_srgb && cn_encode_locked(cb, src_srgb, ink, dst_unorm, &g, glow,
-        params[BS_CINEMA_SIGMA], opt_wing, opt_core, err_buf, err_cap);
+        params[BS_CINEMA_SIGMA], opt_wing, opt_core, params[BS_CUBE_ID], err_buf, err_cap);
     pthread_mutex_unlock(&g_cn_mu);
     if (ok && getenv("BLOODSHOT_GPU_INFO") != NULL) {
         const bool linear = ink != nil;
@@ -518,19 +577,20 @@ BLOODSHOT_EXPORT uint64_t bloodshot_cinema_post_slice(
             bs_err_set(g_cn_err, sizeof(g_cn_err), "CinemaGrade frame dimensions exceed 16384");
         } else if (!bgra_ptr || bgra_len < need) {
             bs_err_set(g_cn_err, sizeof(g_cn_err), "CinemaGrade BGRA slice shorter than width * height * 4");
-        } else if (!params_ptr || params_len != (uint64_t)BS_CINEMA_SLOTS) {
-            bs_err_set(g_cn_err, sizeof(g_cn_err), "CinemaGrade params slice must be 42 floats");
+        } else if (!params_ptr || (params_len != BS_CINEMA_SLOTS && params_len != BS_CUBE_SLOTS)) {
+            bs_err_set(g_cn_err, sizeof(g_cn_err), "CinemaGrade params slice must be 42 or 49 floats");
         } else {
             BsCinemaGpu g;
             bool glow = false;
-            if (!cn_prepare_gpu(params_ptr, width, height, grain_seed, &g, &glow, false)) {
+            const float cube_id = params_len == BS_CUBE_SLOTS ? params_ptr[BS_CUBE_ID] : 0;
+            if (!cn_prepare_gpu(params_ptr, width, height, grain_seed, &g, &glow, false, cube_id != 0)) {
                 ok = 1uLL;
             } else if (cn_ensure_textures(width, height)) {
                 const MTLRegion reg = MTLRegionMake2D(0, 0, width, height);
                 bs_shared_tex_upload(&g_cn_src, bgra_ptr, reg);
                 id<MTLCommandBuffer> cb = [bs_metal_queue() commandBuffer];
                 const bool encoded = cn_encode_locked(cb, g_cn_src.tex, nil, g_cn_dst.tex, &g, glow,
-                    params_ptr[BS_CINEMA_SIGMA], 0.0f, 0.0f, g_cn_err, sizeof(g_cn_err));
+                    params_ptr[BS_CINEMA_SIGMA], 0.0f, 0.0f, cube_id, g_cn_err, sizeof(g_cn_err));
                 if (encoded && bs_metal_finish(cb, "CinemaGrade command buffer failed", g_cn_err, sizeof(g_cn_err))) {
                     const double dt = cb.GPUEndTime - cb.GPUStartTime;
                     g_cn_gpu_ns = dt > 0.0 ? (uint64_t)(dt * 1.0e9) : 0uLL;
